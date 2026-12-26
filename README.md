@@ -1,21 +1,23 @@
 # FANG-DISKPART v0.3.0
 
-Clean-room Rust (`eframe`/`egui`) + **Fang** diskmanager til Windows med formelt verificerede sikkerhedsværn (**572/572 VCs**), native Win32 IOCTLs, `virtdisk.dll`, batch-kø, GPT/MBR CRC32-backup/hex-inspektor, crypto/entropi-detektion og diskpart-kompatibel konsol — helt uden `diskpart.exe`.
-
-## Installation (`curl` / PowerShell)
+## Installation
 
 ```powershell
-# Med curl.exe
+# curl
 curl.exe -fsSL https://raw.githubusercontent.com/King4s/fang-diskpart/main/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -
 
-# Eller direkte i PowerShell
+# PowerShell
 irm https://raw.githubusercontent.com/King4s/fang-diskpart/main/install.ps1 | iex
 
 # Afinstallér
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/King4s/fang-diskpart/main/install.ps1))) -Uninstall
 ```
 
-Installationsscriptet henter `fang-diskpart-windows-x64.zip` fra GitHub Releases, **verificerer SHA-256-tjeksum**, installerer i `%LOCALAPPDATA%\Programs\fang-diskpart`, tilføjer mappen til bruger-`PATH` og opretter en Startmenu-genvej.
+Verificerer SHA-256, installerer i `%LOCALAPPDATA%\Programs\fang-diskpart`, tilføjer til bruger-`PATH` og opretter Startmenu-genvej.
+
+---
+
+Clean-room Rust (`eframe`/`egui`) + **Fang** diskmanager til Windows med formelt verificerede sikkerhedsværn (**572/572 VCs**), native Win32 IOCTLs, `virtdisk.dll`, batch-kø, GPT/MBR CRC32-backup/hex-inspektor, crypto/entropi-detektion og diskpart-kompatibel konsol — helt uden `diskpart.exe`.
 
 ## Formelt verificeret Fang-kerne (`fang/*.fg` → `src/verified/*.rs`)
 
