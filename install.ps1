@@ -1,4 +1,4 @@
-﻿# FANG-DISKPART Windows installer (curl / PowerShell one-liner)
+# FANG-DISKPART Windows installer (curl / PowerShell one-liner)
 # Usage:
 #   curl.exe -fsSL https://raw.githubusercontent.com/King4s/fang-diskpart/main/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -
 #   irm https://raw.githubusercontent.com/King4s/fang-diskpart/main/install.ps1 | iex
@@ -26,15 +26,15 @@ function Remove-FromUserPath([string]$Dir) {
 }
 
 if ($Uninstall) {
-    Write-Host "Afinstallerer FANG-DISKPART fra $InstallDir..." -ForegroundColor Yellow
+    Write-Host "Uninstalling FANG-DISKPART from $InstallDir..." -ForegroundColor Yellow
     if (Test-Path $ShortcutPath) { Remove-Item -Force $ShortcutPath }
     Remove-FromUserPath $InstallDir
     if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
-    Write-Host "FANG-DISKPART er afinstalleret." -ForegroundColor Green
-    exit 0
+    Write-Host "FANG-DISKPART uninstalled." -ForegroundColor Green
+    return
 }
 
-Write-Host "Installerer FANG-DISKPART ($Version) fra $Repo..." -ForegroundColor Cyan
+Write-Host "Installing FANG-DISKPART ($Version) from $Repo..." -ForegroundColor Cyan
 if ($Version -eq "latest") {
     $apiUrl = "https://api.github.com/repos/$Repo/releases/latest"
     $release = Invoke-RestMethod -Uri $apiUrl -Headers @{ "User-Agent" = "fang-diskpart-installer" }
@@ -44,7 +44,7 @@ if ($Version -eq "latest") {
 }
 
 if ([string]::IsNullOrWhiteSpace($tag)) {
-    throw "Kunne ikke finde en gyldig release-tag for $Repo."
+    throw "Could not find a valid release tag for $Repo."
 }
 
 $baseUrl = "https://github.com/$Repo/releases/download/$tag"
@@ -54,7 +54,7 @@ New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 try {
     $zipPath = Join-Path $tmpDir $ArchiveName
     $shaPath = Join-Path $tmpDir $ChecksumName
-    Write-Host "Downloader $baseUrl/$ArchiveName..."
+    Write-Host "Downloading $baseUrl/$ArchiveName..."
     Invoke-WebRequest -Uri "$baseUrl/$ArchiveName" -OutFile $zipPath -UseBasicParsing
     Invoke-WebRequest -Uri "$baseUrl/$ChecksumName" -OutFile $shaPath -UseBasicParsing
 
@@ -62,9 +62,9 @@ try {
     $expectedHash = ($expectedLine -split '\s+')[0].ToLowerInvariant()
     $actualHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
     if ($expectedHash -ne $actualHash) {
-        throw "SHA-256 mismatch! Forventet $expectedHash, men fik $actualHash."
+        throw "SHA-256 mismatch! Expected $expectedHash, got $actualHash."
     }
-    Write-Host "SHA-256 verificeret: $actualHash" -ForegroundColor Green
+    Write-Host "SHA-256 verified: $actualHash" -ForegroundColor Green
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     Expand-Archive -Path $zipPath -DestinationPath $InstallDir -Force
@@ -81,7 +81,7 @@ if (-not $NoPath) {
     if (-not $alreadyPresent) {
         $updated = (($existing + $InstallDir) -join ';')
         [Environment]::SetEnvironmentVariable("Path", $updated, "User")
-        Write-Host "Tilføjede $InstallDir til bruger-PATH." -ForegroundColor Green
+        Write-Host "Added $InstallDir to user PATH." -ForegroundColor Green
     }
 }
 
@@ -92,10 +92,10 @@ if (-not $NoShortcut) {
         $sc = $ws.CreateShortcut($ShortcutPath)
         $sc.TargetPath = $exePath
         $sc.WorkingDirectory = $InstallDir
-        $sc.Description = "FANG-DISKPART — Formelt verificeret diskmanager"
+        $sc.Description = "FANG-DISKPART - Formally verified disk manager"
         $sc.Save()
-        Write-Host "Oprettede Startmenu-genvej: $ShortcutPath" -ForegroundColor Green
+        Write-Host "Created Start Menu shortcut: $ShortcutPath" -ForegroundColor Green
     }
 }
 
-Write-Host "Færdig! Start programmet med: fang-diskpart" -ForegroundColor Green
+Write-Host "Done! Run: fang-diskpart" -ForegroundColor Green
