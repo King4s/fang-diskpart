@@ -1,0 +1,15 @@
+pub mod actions;
+pub mod crypto_probe;
+pub mod hotplug;
+pub mod html_report;
+pub mod model;
+pub mod persistence;
+pub mod storage_ops;
+pub mod sys_utils;
+pub mod win32_backup;
+pub mod win32_discovery;
+pub mod win32_native_ops;
+pub mod win32_partition_create;
+pub mod win32_read;
+pub mod win32_vhd;
+pub mod win32_wipe;

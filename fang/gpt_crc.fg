@@ -1,0 +1,245 @@
+// Formally verified IEEE 802.3 CRC32 & MBR/GPT header verification kernel.
+// Reuses Fang's std/crc.fg for bit-exact CRC32 verification.
+
+import "std/crc.fg";
+
+#[total]
+pub fn crc32_ieee_bytes(data: &[u8]) -> u32
+    requires { data.len() <= 65536 }
+{
+    let mut crc: u32 = 4294967295; // 0xFFFFFFFF
+    let mut i: usize = 0;
+    while i < data.len()
+        invariant { i <= data.len() && data.len() <= 65536 }
+        decreases { data.len() - i }
+    {
+        crc = crc32_ieee_step(crc, data[i]);
+        i = i + 1;
+    }
+    crc ^ 4294967295
+}
+
+#[total]
+pub fn extract_u32_le(buf: &[u8], off: usize) -> u32
+    requires { buf.len() <= 4096 && off <= 4092 && off + 4 <= buf.len() }
+{
+    let b0 = buf[off] as u32;
+    let b1 = (buf[off + 1] as u32) << 8;
+    let b2 = (buf[off + 2] as u32) << 16;
+    let b3 = (buf[off + 3] as u32) << 24;
+    b0 | b1 | b2 | b3
+}
+
+// Verifies the classic 0x55 0xAA boot signature at bytes 510..512 of LBA 0.
+#[total]
+pub fn verify_mbr_signature(sector0: &[u8]) -> bool
+    requires { sector0.len() <= 4096 }
+{
+    if sector0.len() < 512 {
+        return false;
+    }
+    sector0[510] == 0x55 && sector0[511] == 0xAA
+}
+
+// Verifies ASCII magic "EFI PART" at bytes 0..8 of LBA 1.
+#[total]
+pub fn verify_gpt_header_magic(lba1: &[u8]) -> bool
+    requires { lba1.len() <= 4096 }
+{
+    if lba1.len() < 8 {
+        return false;
+    }
+    lba1[0] == 0x45 // 'E'
+        && lba1[1] == 0x46 // 'F'
+        && lba1[2] == 0x49 // 'I'
+        && lba1[3] == 0x20 // ' '
+        && lba1[4] == 0x50 // 'P'
+        && lba1[5] == 0x41 // 'A'
+        && lba1[6] == 0x52 // 'R'
+        && lba1[7] == 0x54 // 'T'
+}
+
+#[total]
+pub fn extract_gpt_revision(lba1: &[u8]) -> u32
+    requires { lba1.len() <= 4096 }
+{
+    if lba1.len() < 12 {
+        return 0;
+    }
+    extract_u32_le(lba1, 8)
+}
+
+#[total]
+pub fn extract_gpt_header_size(lba1: &[u8]) -> u32
+    requires { lba1.len() <= 4096 }
+{
+    if lba1.len() < 16 {
+        return 0;
+    }
+    extract_u32_le(lba1, 12)
+}
+
+#[total]
+pub fn extract_u64_le(buf: &[u8], off: usize) -> u64
+    requires { buf.len() <= 4096 && off <= 4088 && off + 8 <= buf.len() }
+{
+    let lo = extract_u32_le(buf, off) as u64;
+    let hi = extract_u32_le(buf, off + 4) as u64;
+    lo | (hi << 32)
+}
+
+#[total]
+pub fn extract_gpt_entry_count(lba1: &[u8]) -> u32
+    requires { lba1.len() <= 4096 }
+{
+    if lba1.len() < 84 {
+        return 0;
+    }
+    extract_u32_le(lba1, 80)
+}
+
+#[total]
+pub fn extract_gpt_entry_size(lba1: &[u8]) -> u32
+    requires { lba1.len() <= 4096 }
+{
+    if lba1.len() < 88 {
+        return 0;
+    }
+    extract_u32_le(lba1, 84)
+}
+
+#[total]
+pub fn extract_gpt_entries_crc32(lba1: &[u8]) -> u32
+    requires { lba1.len() <= 4096 }
+{
+    if lba1.len() < 92 {
+        return 0;
+    }
+    extract_u32_le(lba1, 88)
+}
+
+#[total]
+pub fn verify_gpt_entries_crc32(entries: &[u8], expected_crc: u32) -> bool
+    requires { entries.len() <= 65536 }
+{
+    crc32_ieee_bytes(entries) == expected_crc
+}
+
+// Verifies that both primary and backup GPT headers pass CRC32 and agree on
+// entry count (offset 80) and partition-entry array CRC32 (offset 88).
+#[total]
+pub fn verify_gpt_primary_backup_match(primary_lba1: &[u8], backup_lba1: &[u8]) -> bool
+    requires { primary_lba1.len() <= 4096 && backup_lba1.len() <= 4096 }
+{
+    if !verify_gpt_header_crc32(primary_lba1) || !verify_gpt_header_crc32(backup_lba1) {
+        return false;
+    }
+    extract_gpt_entry_count(primary_lba1) == extract_gpt_entry_count(backup_lba1)
+        && extract_gpt_entry_size(primary_lba1) == extract_gpt_entry_size(backup_lba1)
+        && extract_gpt_entries_crc32(primary_lba1) == extract_gpt_entries_crc32(backup_lba1)
+}
+
+// Computes the GPT Header CRC32 with bytes 16..20 treated as zero and verifies it.
+#[total]
+pub fn verify_gpt_header_crc32(lba1: &[u8]) -> bool
+    requires { lba1.len() <= 4096 }
+{
+    if !verify_gpt_header_magic(lba1) || lba1.len() < 92 {
+        return false;
+    }
+    let header_size = extract_u32_le(lba1, 12) as usize;
+    if header_size < 92 || header_size > 512 || header_size > lba1.len() {
+        return false;
+    }
+    let stored_crc = extract_u32_le(lba1, 16);
+    let mut crc: u32 = 4294967295;
+    let mut i: usize = 0;
+    while i < header_size
+        invariant { i <= header_size && header_size <= lba1.len() && header_size <= 512 }
+        decreases { header_size - i }
+    {
+        let byte_val: u8 = if i >= 16 && i < 20 { 0 } else { lba1[i] };
+        crc = crc32_ieee_step(crc, byte_val);
+        i = i + 1;
+    }
+    let computed = crc ^ 4294967295;
+    computed == stored_crc
+}
+
+#[test]
+fn test_crc32_and_mbr_gpt_headers() {
+    // Standard IEEE 802.3 CRC32("123456789") == 0xCBF43926
+    assert_eq!(crc32_ieee_bytes(b"123456789"), 3421780262);
+
+    let mut mbr: [u8; 512] = [0; 512];
+    assert!(!verify_mbr_signature(mbr));
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    assert!(verify_mbr_signature(mbr));
+
+    let mut hdr: [u8; 92] = [0; 92];
+    hdr[0] = 0x45; hdr[1] = 0x46; hdr[2] = 0x49; hdr[3] = 0x20;
+    hdr[4] = 0x50; hdr[5] = 0x41; hdr[6] = 0x52; hdr[7] = 0x54;
+    // revision 1.0 = 0x00010000
+    hdr[10] = 0x01;
+    // header_size = 92 (0x5C)
+    hdr[12] = 92;
+    let c = crc32_ieee_bytes(hdr);
+    hdr[16] = (c & 255) as u8;
+    hdr[17] = ((c >> 8) & 255) as u8;
+    hdr[18] = ((c >> 16) & 255) as u8;
+    hdr[19] = ((c >> 24) & 255) as u8;
+
+    assert!(verify_gpt_header_magic(hdr));
+    assert_eq!(extract_gpt_revision(hdr), 65536);
+    assert_eq!(extract_gpt_header_size(hdr), 92);
+    assert!(verify_gpt_header_crc32(hdr));
+
+    // Tamper one byte -> CRC32 must fail.
+    hdr[40] = 0xFF;
+    assert!(!verify_gpt_header_crc32(hdr));
+}
+
+#[test]
+fn test_gpt_backup_match_and_entries_crc32() {
+    let entries: [u8; 4] = [0x01, 0x02, 0x03, 0x04];
+    let e_crc = crc32_ieee_bytes(entries);
+    assert!(verify_gpt_entries_crc32(entries, e_crc));
+    assert!(!verify_gpt_entries_crc32(entries, e_crc ^ 1));
+
+    let mut p: [u8; 92] = [0; 92];
+    p[0] = 0x45; p[1] = 0x46; p[2] = 0x49; p[3] = 0x20;
+    p[4] = 0x50; p[5] = 0x41; p[6] = 0x52; p[7] = 0x54;
+    p[10] = 0x01;
+    p[12] = 92;
+    p[80] = 128; // entry count
+    p[84] = 128; // entry size
+    p[88] = (e_crc & 255) as u8;
+    p[89] = ((e_crc >> 8) & 255) as u8;
+    p[90] = ((e_crc >> 16) & 255) as u8;
+    p[91] = ((e_crc >> 24) & 255) as u8;
+    let pc = crc32_ieee_bytes(p);
+    p[16] = (pc & 255) as u8;
+    p[17] = ((pc >> 8) & 255) as u8;
+    p[18] = ((pc >> 16) & 255) as u8;
+    p[19] = ((pc >> 24) & 255) as u8;
+
+    let mut b: [u8; 92] = p;
+    assert_eq!(extract_gpt_entry_count(p), 128);
+    assert_eq!(extract_gpt_entry_size(p), 128);
+    assert_eq!(extract_gpt_entries_crc32(p), e_crc);
+    assert!(verify_gpt_primary_backup_match(p, b));
+
+    // Change backup entry count and recompute its header CRC -> mismatch must be caught.
+    b[80] = 64;
+    b[16] = 0; b[17] = 0; b[18] = 0; b[19] = 0;
+    let bc = crc32_ieee_bytes(b);
+    b[16] = (bc & 255) as u8;
+    b[17] = ((bc >> 8) & 255) as u8;
+    b[18] = ((bc >> 16) & 255) as u8;
+    b[19] = ((bc >> 24) & 255) as u8;
+    assert!(!verify_gpt_primary_backup_match(p, b));
+
+    let num_buf: [u8; 8] = [0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00];
+    assert_eq!(extract_u64_le(num_buf, 0), 8589934593);
+}

@@ -1,0 +1,382 @@
+// Formally verified case-insensitive ASCII parser for diskpart-compatible commands.
+// Bounds-checked byte-slice scanning with overflow-free integer parsing.
+
+pub const VERB_EMPTY_OR_COMMENT: u8 = 0;
+pub const VERB_LIST: u8 = 1;
+pub const VERB_SELECT: u8 = 2;
+pub const VERB_DETAIL: u8 = 3;
+pub const VERB_RESCAN: u8 = 4;
+pub const VERB_ONLINE: u8 = 5;
+pub const VERB_OFFLINE: u8 = 6;
+pub const VERB_ATTRIBUTES: u8 = 7;
+pub const VERB_ASSIGN: u8 = 8;
+pub const VERB_REMOVE: u8 = 9;
+pub const VERB_CREATE: u8 = 10;
+pub const VERB_DELETE: u8 = 11;
+pub const VERB_FORMAT: u8 = 12;
+pub const VERB_EXTEND: u8 = 13;
+pub const VERB_SHRINK: u8 = 14;
+pub const VERB_CLEAN: u8 = 15;
+pub const VERB_CONVERT: u8 = 16;
+pub const VERB_ACTIVE: u8 = 17;
+pub const VERB_INACTIVE: u8 = 18;
+pub const VERB_ATTACH: u8 = 19;
+pub const VERB_DETACH: u8 = 20;
+pub const VERB_EXPAND: u8 = 21;
+pub const VERB_COMPACT: u8 = 22;
+pub const VERB_UNKNOWN: u8 = 255;
+
+pub const NOUN_NONE: u8 = 0;
+pub const NOUN_DISK: u8 = 1;
+pub const NOUN_PARTITION: u8 = 2;
+pub const NOUN_VOLUME: u8 = 3;
+pub const NOUN_VDISK: u8 = 4;
+pub const NOUN_GPT: u8 = 5;
+pub const NOUN_MBR: u8 = 6;
+pub const NOUN_PRIMARY: u8 = 7;
+pub const NOUN_EFI: u8 = 8;
+pub const NOUN_MSR: u8 = 9;
+pub const NOUN_ALL: u8 = 10;
+pub const NOUN_UNKNOWN: u8 = 255;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+#[total]
+pub fn ascii_lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 {
+        b + 32
+    } else {
+        b
+    }
+}
+
+#[total]
+pub fn is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 13 || b == 10
+}
+
+#[total]
+fn skip_ws(line: &[u8], start: usize) -> usize
+    requires { line.len() <= 512 && start <= line.len() }
+    ensures { result >= start && result <= line.len() }
+{
+    let mut i: usize = start;
+    while i < line.len()
+        invariant { i >= start && i <= line.len() }
+        decreases { line.len() - i }
+    {
+        if !is_ws(line[i]) {
+            return i;
+        }
+        i = i + 1;
+    }
+    i
+}
+
+#[total]
+fn scan_token_end(line: &[u8], start: usize) -> usize
+    requires { line.len() <= 512 && start <= line.len() }
+    ensures { result >= start && result <= line.len() }
+{
+    let mut i: usize = start;
+    while i < line.len()
+        invariant { i >= start && i <= line.len() }
+        decreases { line.len() - i }
+    {
+        if is_ws(line[i]) {
+            return i;
+        }
+        i = i + 1;
+    }
+    i
+}
+
+#[total]
+fn token_eq_ci(line: &[u8], start: usize, end: usize, word: &[u8]) -> bool
+    requires { line.len() <= 512 && word.len() <= 32 && start <= end && end <= line.len() }
+{
+    let len = end - start;
+    if len != word.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < len
+        invariant { i <= len && len == word.len() && end <= line.len() && start + len == end }
+        decreases { len - i }
+    {
+        if ascii_lower(line[start + i]) != word[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+// Classifies the first token (verb) of a diskpart command line.
+#[total]
+pub fn classify_command_verb(line: &[u8]) -> u8
+    requires { line.len() <= 512 }
+    ensures { result <= 22 || result == 255 }
+{
+    let start = skip_ws(line, 0);
+    if start >= line.len() {
+        return VERB_EMPTY_OR_COMMENT;
+    }
+    // '#' comment
+    if line[start] == 35 {
+        return VERB_EMPTY_OR_COMMENT;
+    }
+    let end = scan_token_end(line, start);
+    if token_eq_ci(line, start, end, b"rem") {
+        return VERB_EMPTY_OR_COMMENT;
+    }
+    if token_eq_ci(line, start, end, b"list") {
+        return VERB_LIST;
+    }
+    if token_eq_ci(line, start, end, b"select") || token_eq_ci(line, start, end, b"sel") {
+        return VERB_SELECT;
+    }
+    if token_eq_ci(line, start, end, b"detail") {
+        return VERB_DETAIL;
+    }
+    if token_eq_ci(line, start, end, b"rescan") {
+        return VERB_RESCAN;
+    }
+    if token_eq_ci(line, start, end, b"online") {
+        return VERB_ONLINE;
+    }
+    if token_eq_ci(line, start, end, b"offline") {
+        return VERB_OFFLINE;
+    }
+    if token_eq_ci(line, start, end, b"attributes") || token_eq_ci(line, start, end, b"attr") {
+        return VERB_ATTRIBUTES;
+    }
+    if token_eq_ci(line, start, end, b"assign") {
+        return VERB_ASSIGN;
+    }
+    if token_eq_ci(line, start, end, b"remove") {
+        return VERB_REMOVE;
+    }
+    if token_eq_ci(line, start, end, b"create") {
+        return VERB_CREATE;
+    }
+    if token_eq_ci(line, start, end, b"delete") || token_eq_ci(line, start, end, b"del") {
+        return VERB_DELETE;
+    }
+    if token_eq_ci(line, start, end, b"format") {
+        return VERB_FORMAT;
+    }
+    if token_eq_ci(line, start, end, b"extend") {
+        return VERB_EXTEND;
+    }
+    if token_eq_ci(line, start, end, b"shrink") {
+        return VERB_SHRINK;
+    }
+    if token_eq_ci(line, start, end, b"clean") {
+        return VERB_CLEAN;
+    }
+    if token_eq_ci(line, start, end, b"convert") {
+        return VERB_CONVERT;
+    }
+    if token_eq_ci(line, start, end, b"active") {
+        return VERB_ACTIVE;
+    }
+    if token_eq_ci(line, start, end, b"inactive") {
+        return VERB_INACTIVE;
+    }
+    if token_eq_ci(line, start, end, b"attach") {
+        return VERB_ATTACH;
+    }
+    if token_eq_ci(line, start, end, b"detach") {
+        return VERB_DETACH;
+    }
+    if token_eq_ci(line, start, end, b"expand") {
+        return VERB_EXPAND;
+    }
+    if token_eq_ci(line, start, end, b"compact") {
+        return VERB_COMPACT;
+    }
+    VERB_UNKNOWN
+}
+
+// Classifies the second token (target noun) of a diskpart command line.
+#[total]
+pub fn classify_target_noun(line: &[u8]) -> u8
+    requires { line.len() <= 512 }
+    ensures { result <= 10 || result == 255 }
+{
+    let s1 = skip_ws(line, 0);
+    if s1 >= line.len() {
+        return NOUN_NONE;
+    }
+    let e1 = scan_token_end(line, s1);
+    let s2 = skip_ws(line, e1);
+    if s2 >= line.len() {
+        return NOUN_NONE;
+    }
+    let e2 = scan_token_end(line, s2);
+    if token_eq_ci(line, s2, e2, b"disk") || token_eq_ci(line, s2, e2, b"dis") {
+        return NOUN_DISK;
+    }
+    if token_eq_ci(line, s2, e2, b"partition") || token_eq_ci(line, s2, e2, b"part") {
+        return NOUN_PARTITION;
+    }
+    if token_eq_ci(line, s2, e2, b"volume") || token_eq_ci(line, s2, e2, b"vol") {
+        return NOUN_VOLUME;
+    }
+    if token_eq_ci(line, s2, e2, b"vdisk") {
+        return NOUN_VDISK;
+    }
+    if token_eq_ci(line, s2, e2, b"gpt") {
+        return NOUN_GPT;
+    }
+    if token_eq_ci(line, s2, e2, b"mbr") {
+        return NOUN_MBR;
+    }
+    if token_eq_ci(line, s2, e2, b"primary") {
+        return NOUN_PRIMARY;
+    }
+    if token_eq_ci(line, s2, e2, b"efi") {
+        return NOUN_EFI;
+    }
+    if token_eq_ci(line, s2, e2, b"msr") {
+        return NOUN_MSR;
+    }
+    if token_eq_ci(line, s2, e2, b"all") {
+        return NOUN_ALL;
+    }
+    NOUN_UNKNOWN
+}
+
+// Returns true if buf is a non-empty ASCII unsigned decimal integer that fits in u64.
+#[total]
+pub fn has_valid_uint_ascii(buf: &[u8]) -> bool
+    requires { buf.len() <= 64 }
+{
+    if buf.len() == 0 {
+        return false;
+    }
+    let mut acc: u64 = 0;
+    let mut i: usize = 0;
+    while i < buf.len()
+        invariant { i <= buf.len() && buf.len() <= 64 }
+        decreases { buf.len() - i }
+    {
+        let b = buf[i];
+        if b < 48 || b > 57 {
+            return false;
+        }
+        let digit: u64 = (b - 48) as u64;
+        if acc > (U64_MAX - digit) / 10 {
+            return false;
+        }
+        acc = acc * 10 + digit;
+        i = i + 1;
+    }
+    true
+}
+
+// Parses an ASCII unsigned decimal integer; returns 0 on empty/invalid/overflow input.
+#[total]
+pub fn parse_u64_ascii(buf: &[u8]) -> u64
+    requires { buf.len() <= 64 }
+{
+    if !has_valid_uint_ascii(buf) {
+        return 0;
+    }
+    let mut acc: u64 = 0;
+    let mut i: usize = 0;
+    while i < buf.len()
+        invariant { i <= buf.len() && buf.len() <= 64 }
+        decreases { buf.len() - i }
+    {
+        let b = buf[i];
+        if b < 48 || b > 57 {
+            return 0;
+        }
+        let digit: u64 = (b - 48) as u64;
+        if acc > (U64_MAX - digit) / 10 {
+            return 0;
+        }
+        acc = acc * 10 + digit;
+        i = i + 1;
+    }
+    acc
+}
+
+// Maps command verb codes to safety risk tiers (0=Safe, 1=Caution, 2=Destructive,
+// 3=Critical, 255=Unknown).
+#[total]
+pub fn command_verb_to_risk(verb: u8) -> u8
+    ensures { result <= 3 || result == 255 }
+{
+    if verb == VERB_EMPTY_OR_COMMENT
+        || verb == VERB_LIST
+        || verb == VERB_SELECT
+        || verb == VERB_DETAIL
+        || verb == VERB_RESCAN
+        || verb == VERB_ONLINE
+        || verb == VERB_ATTACH
+    {
+        return 0;
+    }
+    if verb == VERB_OFFLINE
+        || verb == VERB_ATTRIBUTES
+        || verb == VERB_ASSIGN
+        || verb == VERB_REMOVE
+        || verb == VERB_CREATE
+        || verb == VERB_EXTEND
+        || verb == VERB_SHRINK
+        || verb == VERB_ACTIVE
+        || verb == VERB_INACTIVE
+        || verb == VERB_DETACH
+        || verb == VERB_EXPAND
+        || verb == VERB_COMPACT
+    {
+        return 1;
+    }
+    if verb == VERB_DELETE || verb == VERB_FORMAT || verb == VERB_CONVERT {
+        return 2;
+    }
+    if verb == VERB_CLEAN {
+        return 3;
+    }
+    255
+}
+
+#[test]
+fn test_command_verb_and_noun_classification() {
+    assert_eq!(classify_command_verb(b"   "), VERB_EMPTY_OR_COMMENT);
+    assert_eq!(classify_command_verb(b"REM comment line"), VERB_EMPTY_OR_COMMENT);
+    assert_eq!(classify_command_verb(b"# hash comment"), VERB_EMPTY_OR_COMMENT);
+    assert_eq!(classify_command_verb(b"LIST DISK"), VERB_LIST);
+    assert_eq!(classify_command_verb(b"sel part 1"), VERB_SELECT);
+    assert_eq!(classify_command_verb(b"Detail Volume"), VERB_DETAIL);
+    assert_eq!(classify_command_verb(b"CLEAN ALL"), VERB_CLEAN);
+    assert_eq!(classify_command_verb(b"convert gpt"), VERB_CONVERT);
+    assert_eq!(classify_command_verb(b"attach vdisk"), VERB_ATTACH);
+    assert_eq!(classify_command_verb(b"bogus"), VERB_UNKNOWN);
+
+    assert_eq!(classify_target_noun(b"LIST DISK"), NOUN_DISK);
+    assert_eq!(classify_target_noun(b"sel part 2"), NOUN_PARTITION);
+    assert_eq!(classify_target_noun(b"detail vol"), NOUN_VOLUME);
+    assert_eq!(classify_target_noun(b"convert gpt"), NOUN_GPT);
+    assert_eq!(classify_target_noun(b"CLEAN ALL"), NOUN_ALL);
+    assert_eq!(classify_target_noun(b"RESCAN"), NOUN_NONE);
+}
+
+#[test]
+fn test_uint_parsing_and_risk() {
+    assert!(has_valid_uint_ascii(b"12345"));
+    assert_eq!(parse_u64_ascii(b"12345"), 12345);
+    assert!(!has_valid_uint_ascii(b""));
+    assert!(!has_valid_uint_ascii(b"12a3"));
+    assert!(!has_valid_uint_ascii(b"99999999999999999999999"));
+    assert_eq!(parse_u64_ascii(b"99999999999999999999999"), 0);
+
+    assert_eq!(command_verb_to_risk(VERB_LIST), 0);
+    assert_eq!(command_verb_to_risk(VERB_CREATE), 1);
+    assert_eq!(command_verb_to_risk(VERB_FORMAT), 2);
+    assert_eq!(command_verb_to_risk(VERB_CLEAN), 3);
+    assert_eq!(command_verb_to_risk(VERB_UNKNOWN), 255);
+}

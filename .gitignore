@@ -1,0 +1,5 @@
+/target
+/dist
+/.fang-cache
+*.log
+*.tmp

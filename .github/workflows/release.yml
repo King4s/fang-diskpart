@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests
+        run: cargo test --locked
+      - name: Build release binary
+        run: cargo build --release --locked
+      - name: Package Windows archive and SHA-256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path target/release/fang-diskpart.exe,README.md,install.ps1,fang/*.cert.json -DestinationPath "dist/fang-diskpart-windows-x64.zip" -Force
+          $hash = (Get-FileHash -Algorithm SHA256 "dist/fang-diskpart-windows-x64.zip").Hash.ToLowerInvariant()
+          "$hash  fang-diskpart-windows-x64.zip`n" | Set-Content -NoNewline -Encoding ascii "dist/fang-diskpart-windows-x64.zip.sha256"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            dist/fang-diskpart-windows-x64.zip
+            dist/fang-diskpart-windows-x64.zip.sha256
